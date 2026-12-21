@@ -11,19 +11,17 @@ description: >
 runs:
   using: composite
   steps:
-    - name: Cache xwin tool and SDK downloads
+    - name: Cache xwin SDK downloads
       uses: actions/cache@v4
       with:
-        path: |
-          ~/.cargo/bin/xwin
-          ~/.xwin-cache
-        key: xwin-${{ runner.os }}-0.7.0-manifest17
+        path: ~/.xwin-cache
+        key: xwin-${{ runner.os }}-0.10.0-manifest17
 
     - name: Cache CommonLibSSE install
       uses: actions/cache@v4
       with:
         path: ~/.cache/calamity/commonlibsse-ng/flatrim
-        key: commonlibsse-flatrim-${{ runner.os }}-${{ hashFiles('skse/CalamityAffixes/extern/CommonLibSSE-NG/**', 'skse/CalamityAffixes/extern/vendor/**') }}
+        key: commonlibsse-flatrim-${{ runner.os }}-${{ hashFiles('.github/actions/setup-cross-build/action.yml', 'skse/CalamityAffixes/extern/CommonLibSSE-NG/**', 'skse/CalamityAffixes/extern/vendor/**') }}
 
     - name: Install cross-build tools
       shell: bash
@@ -31,13 +29,17 @@ runs:
         sudo apt-get update
         sudo apt-get install --yes --no-install-recommends clang-19 lld-19 llvm-19 ninja-build
 
-        if [[ ! -x "$HOME/.cargo/bin/xwin" ]]; then
-          cargo install xwin --version 0.7.0 --locked
-        fi
-        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
         tool_dir="$RUNNER_TEMP/caff-llvm-tools"
         mkdir -p "$tool_dir"
+
+        # New VS 17 manifests use forward slashes in SDK installer paths.
+        asset=xwin-0.10.0-x86_64-unknown-linux-musl
+        archive="$RUNNER_TEMP/$asset.tar.gz"
+        curl --fail --location --retry 3 --silent --show-error \
+          "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/$asset.tar.gz" -o "$archive"
+        echo "d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88  $archive" | sha256sum --check
+        tar -xzf "$archive" -C "$tool_dir" --strip-components=1 "$asset/xwin"
+
         ln -s "$(command -v clang-19)" "$tool_dir/clang-cl"
         ln -s "$(command -v lld-link-19)" "$tool_dir/lld-link"
         ln -s "$(command -v llvm-lib-19)" "$tool_dir/llvm-lib"
@@ -48,18 +50,18 @@ runs:
     - name: Prepare xwin sysroot
       shell: bash
       run: |
-        xwin --accept-license --cache-dir "$HOME/.xwin-cache" splat \
+        xwin --accept-license --cache-dir "$HOME/.xwin-cache" --manifest-version 17 splat \
           --use-winsysroot-style \
           --output "$RUNNER_TEMP/caff-xwin"
 
-        # CommonLib requests Windows' mixed-case Version.lib. xwin 0.7 emits
+        # CommonLib requests Windows' mixed-case Version.lib. xwin emits
         # Version.Lib plus lowercase aliases, so add the missing Linux alias.
         version_lib="$(find "$RUNNER_TEMP/caff-xwin/Windows Kits/10/Lib" \
           -path '*/um/x86_64/Version.Lib' -print -quit)"
         test -n "$version_lib"
         version_lib_dir="$(dirname "$version_lib")"
         if [[ ! -e "$version_lib_dir/Version.lib" ]]; then
-          ln -s version.lib "$version_lib_dir/Version.lib"
+          ln -s Version.Lib "$version_lib_dir/Version.lib"
         fi
 
         ln -s "$RUNNER_TEMP/caff-xwin" skse/CalamityAffixes/.xwin
